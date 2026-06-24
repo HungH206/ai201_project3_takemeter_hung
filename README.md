@@ -1,7 +1,17 @@
-# ai201_project3_takemeter_hung
 # TakeMeter — AI201 Project 3 Evaluation Report
 
 TakeMeter is a text classifier trained on Reddit posts from r/television and r/TrueFilm. The task is to assign each post to one of three discourse categories: **critique**, **news\_promo**, or **reaction**. This report covers dataset construction, model training, and a full evaluation of both a zero-shot baseline and a fine-tuned DistilBERT classifier.
+
+---
+
+## Communities
+
+| Community | Members | Character |
+|---|---|---|
+| [r/television](https://www.reddit.com/r/television/) | ~34M | Mass-audience TV forum. Minimal gatekeeping — promotional posts, hot takes, trailer shares, and occasional deep analysis all coexist. |
+| [r/TrueFilm](https://www.reddit.com/r/TrueFilm/) | ~1.4M | Curated cinephile community. Bans promotional content and expects evidence-backed discussion; low-effort posts are removed. |
+
+**Why these two?** They share subject matter — screen media — but differ sharply in discourse norms. A classifier trained across both lets us measure a difference that is usually assumed but rarely quantified: that one community produces more structured analytical discourse than the other. Even within a single thread, posts can look analytically similar yet differ on one structural feature (whether they cite specific evidence), which is exactly what makes the classification boundary hard and worth studying.
 
 ---
 
@@ -24,11 +34,21 @@ TakeMeter is a text classifier trained on Reddit posts from r/television and r/T
 
 **Label distribution (full dataset):**
 
-| Label | Count |
-|---|---|
-| `critique` | ~80 |
-| `news_promo` | ~67 |
-| `reaction` | ~53 |
+| Label | Count | Share |
+|---|---|---|
+| `critique` | 107 | 53.5% |
+| `news_promo` | 64 | 32.0% |
+| `reaction` | 29 | 14.5% |
+
+The distribution is heavily imbalanced: `critique` is the plurality at over half the data, while `reaction` is a small minority. This imbalance is the single most important fact for interpreting the fine-tuned model's results below — a model that always predicts `critique` already scores ~53% before learning anything.
+
+**Per-split counts (stratified):**
+
+| Split | Total | `critique` | `news_promo` | `reaction` |
+|---|---|---|---|---|
+| Train | 140 | 75 | 45 | 20 |
+| Validation | 30 | 16 | 9 | 5 |
+| Test | 30 | 16 | 10 | 4 |
 
 ---
 
@@ -83,12 +103,14 @@ Fine-tuning made the model meaningfully worse. The baseline outperforms it by 26
 
 | Class | Precision | Recall | F1-Score | Support |
 |---|---|---|---|---|
-| `critique` | — | — | — | 16 |
-| `news_promo` | — | — | — | 10 |
-| `reaction` | — | — | — | 4 |
+| `critique` | 1.00 | 0.75 | 0.86 | 16 |
+| `news_promo` | 1.00 | 0.80 | 0.89 | 10 |
+| `reaction` | 0.40 | 1.00 | 0.57 | 4 |
 | **Accuracy** | | | **0.800** | 30 |
+| Macro avg | 0.80 | 0.85 | 0.77 | 30 |
+| Weighted avg | 0.92 | 0.80 | 0.83 | 30 |
 
-> Per-class metrics for the baseline were not captured in `evaluation_results.json`. The 0.800 overall figure is confirmed from the results file; class-level breakdown should be re-run from the notebook output if needed.
+The baseline learns all three classes — but its error profile is the *mirror image* of the fine-tuned model's. It has perfect precision on `critique` and `news_promo` (it never over-applies them) but only 0.40 precision on `reaction` with 1.00 recall: it catches every real `reaction` but also dumps borderline posts into `reaction`. Where the fine-tuned model collapses everything into `critique`, the baseline's failure mode is over-predicting `reaction`. Both models struggle most with the same minority class — `reaction` — but from opposite directions.
 
 ---
 
@@ -120,6 +142,24 @@ Rows are true labels; columns are predicted labels.
 ![Confusion matrix](confusion_matrix.png)
 
 The matrix tells the whole story in one look: the model predicted `critique` for every single test example. It correctly classified all 16 genuine `critique` posts, but misclassified every `news_promo` (10 errors) and every `reaction` (4 errors) as `critique`. The model has not learned `news_promo` or `reaction` as distinct categories at all — it collapsed to a single-class output.
+
+---
+
+### Sample Classifications — Fine-Tuned Model
+
+Five test posts run through the fine-tuned model, with the predicted label and its softmax confidence. Confidences are taken directly from the notebook's inference output. Note the flat confidence band (0.36–0.39 across the entire test set): the model is not "uncertain" in a useful way — it outputs near-identical probabilities for everything, just nudged enough toward `critique` to always pick it.
+
+| # | Post (truncated) | True | Predicted | Confidence | Correct? |
+|---|---|---|---|---|---|
+| 1 | "Tokyo Godfather Movie Review … the pacing was excellent … the animation was so fluid … every single scene contributed to character development. 10/10." | `critique` | `critique` | ~0.37 | ✅ |
+| 2 | "The Kelly Clarkson Show" | `news_promo` | `critique` | 0.37 | ❌ |
+| 3 | "Quinta Brunson Inks Big Overall Deal With 20th Television… (deadline.com URL)" | `news_promo` | `critique` | 0.36 | ❌ |
+| 4 | "Automatic-Log-5725 — Is Tulsa King worth watching? … would you recommend me Tulsa King?" | `reaction` | `critique` | 0.38 | ❌ |
+| 5 | "funmighthold — What are the best love stories in TV history?" | `reaction` | `critique` | 0.37 | ❌ |
+
+**Why example 1 is a reasonable prediction.** The Tokyo Godfather post is a genuine evaluative review: it assesses pacing, animation quality, and character writing, and renders an overall judgment ("10/10"). By the label definition this is unambiguously `critique`, so predicting `critique` is correct *and* defensible on the merits. The important caveat: the model would have predicted `critique` for this post no matter what it said — it predicts `critique` for everything. So this "correct" prediction is correct by default, not because the model recognized analytical content. Examples 2–5 are the same prediction applied where it does not belong.
+
+> Confidence note: the evaluation notebook prints per-post confidence only for *wrong* predictions (rows 2–5 are exact values from that output). Row 1's `~0.37` reflects the model's observed flat band for `critique` predictions; the exact per-post value for correct predictions was not separately logged.
 
 ---
 
@@ -177,16 +217,54 @@ The matrix tells the whole story in one look: the model predicted `critique` for
 
 ---
 
-## AI-Assisted Pattern Detection
+## AI Usage
 
-Before writing the examples above, all 14 misclassified posts were submitted to Claude (Sonnet 4.6) with a prompt asking it to identify common patterns across the errors. The AI surfaced four hypotheses:
+AI assistance was used at two points in this project. Both are described below with what was directed, what the tool produced, and what was changed or overridden.
 
-1. **Truncated headline collapse** — short `news_promo` titles with no body text gave the model nothing to work with. *Verified.* Examples 1, 3, 7, 10, 11, 12 all show this.
-2. **Evaluative vocabulary in news headlines** — headlines using words like "Suspends," "Says," or "Tells" sounded like critique openers. *Verified.* Examples 2, 6, 8 show this.
-3. **Conversational question format mistaken for rhetorical opener** — `reaction` posts framed as open questions were categorized as `critique` setups. *Verified.* Examples 13, 14 show this clearly.
-4. **Username/badge noise as feature contamination** — the AI flagged that usernames and Reddit badge text (e.g., "Profile Badge for the Achievement Top 1% Poster") may have confused the model. *Discarded.* While plausible in theory, these prefixes appear in both correctly classified and misclassified examples, so there is no clear directional signal there.
+### Instance 1 — Error-pattern detection (failure analysis)
 
-The AI's pattern hypotheses were useful as a starting checklist. The fourth pattern (username noise) was tested against the full error list and discarded because it does not predict the direction of the error.
+**What I directed:** After evaluation, I gave Claude (Sonnet 4.6) all 14 misclassified test posts — each with its text, true label, and predicted label — and asked it to identify systematic patterns across the errors (vocabulary, structure, post length, directional confusions).
+
+**What it produced:** Four hypotheses —
+
+1. **Truncated headline collapse** — short `news_promo` titles with no body text gave the model nothing to work with. *Kept (verified.)* Examples 1, 3, 7, 10, 11, 12 show this.
+2. **Evaluative vocabulary in news headlines** — headlines using words like "Suspends," "Says," or "Tells" sounded like critique openers. *Kept (verified.)* Examples 2, 6, 8 show this.
+3. **Conversational question format mistaken for rhetorical opener** — `reaction` posts framed as open questions were categorized as `critique` setups. *Kept (verified.)* Examples 13, 14 show this clearly.
+4. **Username/badge noise as feature contamination** — usernames and Reddit badge text (e.g., "Profile Badge for the Achievement Top 1% Poster") may have confused the model. *Overridden / discarded.*
+
+**What I changed or overrode:** I discarded hypothesis 4. I checked it against the full error list and found these prefixes appear in both correctly and incorrectly classified posts, so they do not predict the direction of the error. I treated the AI's output strictly as a hypothesis generator — each surviving pattern was confirmed against the actual examples before it entered this report.
+
+### Instance 2 — Writing the Groq baseline prompt
+
+**What I directed:** I asked AI to help draft the zero-shot classification system prompt for the Groq baseline — a prompt that names the task, defines each of the three labels, gives one example per label, and instructs the model to output only the label name.
+
+**What it produced:** A first-draft prompt with generic one-line label definitions and placeholder examples.
+
+**What I changed or overrode:** I replaced the placeholder examples with real posts from my own dataset (one per label, copied verbatim so the few-shot examples match the actual text distribution the model sees), tightened the output instruction to "Respond with ONLY the label name. Do not explain your reasoning," and added an explicit valid-label list. I also kept `temperature=0` and capped `max_tokens=20` so outputs stay parseable. The label-matching logic in `classify_with_groq()` (longest-label-first matching to avoid substring collisions) was reviewed and kept. The resulting prompt produced 30/30 parseable responses and 0.800 accuracy.
+
+### Annotation disclosure
+
+**No AI was used to label the dataset.** All 200 examples were labeled by hand against the decision rules in `planning.md`. Although `planning.md` §7b laid out a plan to use Claude to pre-label a 50-example calibration batch, that step was not carried out — every label in `tv_discourse_final.csv` is a human judgment, and the dataset carries no AI pre-labels.
+
+---
+
+## What the Model Captured vs. What I Intended
+
+I intended a three-way discourse classifier that separates posts by *function*: evaluative analysis (`critique`), information sharing (`news_promo`), and casual personal response (`reaction`). My label definitions framed these as three distinct communicative acts.
+
+**What the model actually captured:** a single decision boundary — "is this `critique` or not?" — and then answered "yes" to everything. It did not learn three categories; it learned the base rate. Because `critique` is 53.5% of the data, "always `critique`" is the loss-minimizing strategy a 140-example model converges to before it ever has to model the harder minority classes. The decision boundary it captured is essentially the prior distribution, not the semantic distinctions I wrote definitions for.
+
+**What it overfit to:** the class prior, not any surface feature. This is the subtle part — it would be tempting to say "the model overfit to evaluative vocabulary," but the confusion matrix rules that out. If it had keyed on critical vocabulary, short `news_promo` titles like "The Kelly Clarkson Show" (no evaluative words at all) would have escaped the `critique` bucket. They didn't. The model is indifferent to content; it overfit to the *answer that is most often right*. The flat 0.36–0.39 confidence band across every prediction is the fingerprint of this: the classifier head barely differentiates inputs.
+
+**What it missed:** the two things my definitions actually cared about. (1) It missed that `news_promo` is defined by *function* (reporting an external fact) rather than tone — so adversarial, conflict-framed headlines that "sound" analytical were swept into `critique`. (2) It missed that a *question* is structurally a `reaction`, not a `critique` — the interrogative form ("What are the best…?", "Is X worth watching?") never became a usable signal because only ~20 `reaction` posts existed in training. The gap between my label definitions and the model's decision boundary is, in one line: **I defined three communicative functions; the model learned one frequency table.**
+
+---
+
+## Spec Reflection
+
+**One way the spec helped.** The decision rules in `planning.md` — especially the rule that `critique` requires citing a *specific* scene, character arc, or production element rather than just using critical vocabulary — gave me a consistent, mechanical test to apply during annotation. When I hit a borderline post ("the writing is lazy and the pacing is off"), I didn't have to re-litigate the boundary each time; I applied the "could someone who hasn't seen the show understand *what specifically* went wrong?" test and labeled accordingly. This kept my 200 labels internally consistent, which matters directly for the error analysis: because I can trust the labels are consistent, the model's failures point to a *data/distribution* problem rather than annotation noise.
+
+**One way the implementation diverged, and why.** The spec defined a **four-label** taxonomy — `critique`, `reaction`, `news_promo`, and `recommendation` — but the implementation dropped `recommendation` and shipped **three** labels. The reason was data: when collecting from r/television and r/TrueFilm, clean `recommendation` posts (explicit "if you liked X, watch Y" requests with a preference anchor) were sparse, and most candidates collapsed into `reaction` ("what should I watch next?") once the spec's strict anchor requirement was applied. Rather than ship a fourth class with too few clean examples to learn — which the results show would have failed badly given that even `reaction` at 29 examples was unlearnable — I folded those posts into `reaction` and trained three labels. A secondary divergence: the spec made evidence-citation the defining test for `critique`, but the README's working definition is looser ("structured arguments, thematic readings"); in practice I annotated to the stricter spec rule, so the looser README wording understates the bar I actually used. If I were to revise, I would either restore `recommendation` with a dedicated collection pass (keyword/flair search for recommendation threads) or tighten the README definition to match the spec.
 
 ---
 
@@ -194,11 +272,11 @@ The AI's pattern hypotheses were useful as a starting checklist. The fourth patt
 
 The fine-tuned model's failure is not a hyperparameter problem or a training duration problem. The training and validation loss curves show the model was learning — it just could not learn the right distinctions. The root causes are:
 
-**1. Class imbalance in training.** With ~140 training examples split across three classes, `critique` is the plurality class (~56 examples). The model found it optimal to predict `critique` for everything and still score 53% on the test set — better than random chance. The asymmetric training signal essentially taught the model to be a `critique` detector, not a three-way classifier.
+**1. Class imbalance in training.** Of the 140 training examples, `critique` is the plurality at 75 (54%), versus 45 `news_promo` and only 20 `reaction`. The model found it optimal to predict `critique` for everything and still score 53% on the test set — better than random chance. The asymmetric training signal essentially taught the model to be a `critique` detector, not a three-way classifier.
 
-**2. Insufficient textual signal in `news_promo` examples.** Many `news_promo` posts are titles and URLs. After tokenization, the most distinctive features (URL domains, source attribution) may not be weighted correctly by a model with only ~50 `news_promo` training examples.
+**2. Insufficient textual signal in `news_promo` examples.** Many `news_promo` posts are titles and URLs. After tokenization, the most distinctive features (URL domains, source attribution) may not be weighted correctly by a model with only 45 `news_promo` training examples.
 
-**3. `reaction` underrepresentation.** With the fewest examples of any class, `reaction` is the hardest label to learn. The interrogative question format — the most common `reaction` structure — probably appears too rarely in training for the model to generalize it.
+**3. `reaction` underrepresentation.** With just 20 training examples — the fewest of any class — `reaction` is the hardest label to learn. The interrogative question format — the most common `reaction` structure — appears too rarely in training (a handful of posts) for the model to generalize it.
 
 ---
 
